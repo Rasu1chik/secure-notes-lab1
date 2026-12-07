@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.4.xsd">
+  <suppress>
+    <notes>CVE-2025-45770 concerns the PHP package lcobucci/jwt 5.4.3. See https://www.cve.org/CVERecord?id=CVE-2025-45770 and the linked lcobucci/jwt project.</notes>
+    <packageUrl>pkg:pypi/pyjwt@2.15.1</packageUrl>
+    <cve>CVE-2025-45770</cve>
+  </suppress>
+</suppressions>
