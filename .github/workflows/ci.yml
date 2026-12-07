@@ -1,0 +1,82 @@
+name: Lab 1 CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  api-and-sast:
+    name: API tests and Bandit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt -r requirements-ci.txt
+      - name: Test the API
+        run: python -m unittest discover -s tests -v
+      - name: SAST with Bandit
+        run: |
+          mkdir -p reports
+          bandit app.py -f html -o reports/bandit.html
+      - name: Upload Bandit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: bandit-report
+          path: reports/bandit.html
+
+  sca:
+    name: OWASP Dependency-Check and pip-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ODC_VERSION: '13.0.0'
+      ODC_SHA256: '44d920d1ec03e948df862a253f0912782a31b9beee8a7c8895b9cb95760176ed'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare scanners and application wheels
+        run: |
+          mkdir -p reports "$RUNNER_TEMP/odc-data"
+          python -m pip install -r requirements-ci.txt
+          python -m pip download --only-binary=:all: -r requirements.txt -d "$RUNNER_TEMP/wheels"
+          curl --fail --silent --show-error --location --retry 3 --max-time 180 \
+            --output "$RUNNER_TEMP/dependency-check.zip" \
+            "https://github.com/dependency-check/DependencyCheck/releases/download/v${ODC_VERSION}/dependency-check-${ODC_VERSION}-release.zip"
+          printf '%s  %s\n' "$ODC_SHA256" "$RUNNER_TEMP/dependency-check.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/dependency-check.zip" -d "$RUNNER_TEMP"
+      - name: SCA with OWASP Dependency-Check
+        id: dependency-check
+        run: |
+          bash "$RUNNER_TEMP/dependency-check/bin/dependency-check.sh" \
+            --project secure-notes --scan "$RUNNER_TEMP/wheels/*.whl" \
+            --enableExperimental --disableOssIndex \
+            --nvdDatafeed 'https://dependency-check.github.io/DependencyCheck_Builder/nvd_cache/nvdcve-{0}.json.gz' \
+            --data "$RUNNER_TEMP/odc-data" --suppression ci/dependency-check-suppressions.xml \
+            --format HTML --format JSON --out reports --failOnCVSS 7
+          jq '{analyzed: (.dependencies | length), findings: ([.dependencies[].vulnerabilities[]?] | length)}' \
+            reports/dependency-check-report.json
+      - name: SCA with pip-audit
+        if: ${{ !cancelled() && steps.dependency-check.outcome != 'skipped' }}
+        run: pip-audit --no-deps --disable-pip -r requirements.txt -f json -o reports/pip-audit.json
+      - name: Upload dependency reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: dependency-reports
+          path: reports/
