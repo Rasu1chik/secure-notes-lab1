@@ -14,7 +14,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 ISSUER = "secure-notes"
 AUDIENCE = "secure-notes-api"
-TOKEN_LIFETIME = 900
+JWT_ALGORITHM = "HS256"
+TOKEN_LIFETIME_SECONDS = 900
 SCRYPT_METHOD = "scrypt:32768:8:1"
 BEARER_SCHEME = "Bearer"
 
@@ -82,20 +83,25 @@ def create_user(username):
 
 @auth.post("/login")
 def login():
-    payload = request.get_json(silent=True)
-    if not isinstance(payload, dict):
+    credentials = request.get_json(silent=True)
+    if not isinstance(credentials, dict):
         return {"error": "json_object_required"}, 400
 
-    username = payload.get("username")
-    password = payload.get("password")
+    username = credentials.get("username")
+    password = credentials.get("password")
     if not valid_text(username, 64) or not valid_text(password, 256):
         return {"error": "invalid_login_body"}, 400
 
     user = get_database().execute(
         "SELECT id, password_hash FROM users WHERE username = ?", (username.strip(),)
     ).fetchone()
-    password_hash = user["password_hash"] if user else current_app.config["DUMMY_PASSWORD_HASH"]
-    if not check_password_hash(password_hash, password) or user is None:
+    if user is None:
+        # При неизвестном логине тоже выполняем scrypt для сопоставимого времени ответа.
+        password_hash = current_app.config["DUMMY_PASSWORD_HASH"]
+    else:
+        password_hash = user["password_hash"]
+    password_matches = check_password_hash(password_hash, password)
+    if user is None or not password_matches:
         return {"error": "invalid_credentials"}, 401
 
     issued_at = datetime.now(timezone.utc)
@@ -103,32 +109,42 @@ def login():
         {
             "sub": str(user["id"]),
             "iat": issued_at,
-            "exp": issued_at + timedelta(seconds=TOKEN_LIFETIME),
+            "exp": issued_at + timedelta(seconds=TOKEN_LIFETIME_SECONDS),
             "iss": ISSUER,
             "aud": AUDIENCE,
         },
         current_app.config["JWT_SIGNING_KEY"],
-        algorithm="HS256",
+        algorithm=JWT_ALGORITHM,
     )
-    return {"access_token": token, "token_type": BEARER_SCHEME, "expires_in": TOKEN_LIFETIME}
+    return {
+        "access_token": token,
+        "token_type": BEARER_SCHEME,
+        "expires_in": TOKEN_LIFETIME_SECONDS,
+    }
 
 
 @api.before_request
 def require_token():
+    unauthorized = (
+        {"error": "valid_bearer_token_required"},
+        401,
+        {"WWW-Authenticate": BEARER_SCHEME},
+    )
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() != BEARER_SCHEME.lower() or not token:
+        return unauthorized
+
     try:
-        if scheme.lower() != BEARER_SCHEME.lower() or not token:
-            raise jwt.InvalidTokenError("A bearer token is required.")
         claims = jwt.decode(
             token,
             current_app.config["JWT_SIGNING_KEY"],
-            algorithms=["HS256"],
+            algorithms=[JWT_ALGORITHM],
             issuer=ISSUER,
             audience=AUDIENCE,
             options={"require": ["sub", "iat", "exp", "iss", "aud"]},
         )
     except jwt.InvalidTokenError:
-        return {"error": "valid_bearer_token_required"}, 401, {"WWW-Authenticate": BEARER_SCHEME}
+        return unauthorized
     g.user_id = claims["sub"]
 
 
@@ -137,7 +153,8 @@ def get_notes():
     rows = get_database().execute(
         "SELECT id, text FROM notes WHERE owner_id = ? ORDER BY id", (g.user_id,)
     )
-    return {"items": [{"id": row["id"], "text": escape(row["text"])} for row in rows]}
+    notes = [{"id": row["id"], "text": escape(row["text"])} for row in rows]
+    return {"items": notes}
 
 
 @api.post("/data")
