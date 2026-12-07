@@ -55,7 +55,7 @@ curl -fsS -i -H "Authorization: Bearer $TOKEN" "$API_URL/api/data"
 
 GitHub Actions запускает проверки при `push` и `pull_request`. В задании `API tests and Bandit` выполняются тесты и статический анализ `app.py`. Задание `OWASP Dependency-Check and pip-audit` анализирует зафиксированные зависимости. Dependency-Check завершает проверку ошибкой при CVSS от 7, а pip-audit проверяет Python-пакеты по реестру PyPI. Отчёты сохраняются в артефактах `bandit-report` и `dependency-reports` соответствующего запуска.
 
-В локальной проверке Bandit проанализировал 167 строк без срабатываний. OWASP Dependency-Check и pip-audit проверили 8 Python-пакетов без активных находок.
+В GitHub Actions Bandit проанализировал 167 строк без срабатываний. OWASP Dependency-Check и pip-audit проверили 8 Python-пакетов без активных находок. [Отчёты GitHub Actions](https://github.com/Rasu1chik/secure-notes-lab1/actions/workflows/ci.yml).
 
 ![Метрики отчёта Bandit](docs/evidence/bandit.png)
 
